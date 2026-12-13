@@ -199,9 +199,11 @@ class MainActivity : ComponentActivity() {
             showPage()
         }
         if (skipNextLock) {
+            // Back from our own picker/permission screen: onStop did not lock, so there is
+            // nothing to dismiss. Never remove an overlay here: one shown by onCreate (e.g.
+            // while the notification permission dialog is up) must stay until the PIN.
             skipNextLock = false
             needsLockOnResume = false
-            dismissLockOverlay()
         } else if (needsLockOnResume && AppLock.isEnabled(this)) {
             needsLockOnResume = false
             showLockOverlay(promptBiometric = true)
@@ -216,8 +218,10 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         if (AppLock.consumeInternalPass()) {
+            // Back from 설정 after its PIN check: the user is already verified.
             skipNextLock = true
             needsLockOnResume = false
+            dismissLockOverlay()
         }
         val jobId = intent.getStringExtra(GenerationTracker.EXTRA_OPEN_JOB_ID)
         if (!jobId.isNullOrEmpty()) openChatInPage(jobId)
