@@ -23,7 +23,7 @@
     try { window.pocketrisu.postMessage(JSON.stringify(msg)); } catch (e) {}
   };
 
-  /** jobId -> { chars, tail, thought, lastStatus, upstreamFailed, ended, sentAt, timer } */
+  // Stock server jobs, keyed by jobId.
   const jobs = new Map();
   const TAIL = 280;
 
@@ -37,10 +37,15 @@
 
   const mainJobStage = () => (domWatch.currentStage() === 4 ? 4 : 3);
 
-  const track = (jobId, model) => {
-    if (!jobId || jobs.has(jobId) || pageAnnounces()) return;
+  const track = (jobId, model, auth) => {
+    if (!jobId || pageAnnounces()) return;
+    const existing = jobs.get(jobId);
+    if (existing) {
+      if (!existing.ended && auth) existing.auth = auth;
+      return;
+    }
     if (domWatch.isActive()) domWatch.yieldToModelJob();
-    jobs.set(jobId, { chars: 0, tail: '', thought: false, lastStatus: 'running',
+    jobs.set(jobId, { auth, chars: 0, tail: '', thought: false, lastStatus: 'running',
                       upstreamFailed: false, ended: false, sentAt: 0, timer: null });
     post({ type: 'start', jobId, model: model || '', stage: mainJobStage() });
     keepAlive.update();
@@ -71,6 +76,8 @@
     const job = jobs.get(jobId);
     if (!job || job.ended) return;
     job.ended = true;
+    job.auth = null;
+    domWatch.ignoreCurrentSpinner();
     if (job.timer) { clearTimeout(job.timer); job.timer = null; }
     post({ type: 'end', jobId, status, chars: job.chars, preview: job.tail });
     keepAlive.update();
@@ -323,60 +330,82 @@
   const methodOf = (input, init) =>
     String((init && init.method) || (input && typeof input === 'object' && input.method) || 'GET').toUpperCase();
 
+  // The page can open the stream or claim a job as soon as it reads the
+  // metadata. Finish registering the small JSON response first. The original
+  // body remains available to the page, even when the clone fails to parse.
+  const observeMetadata = async (res, consume) => {
+    try { consume(await res.clone().json()); } catch (e) {}
+    return res;
+  };
+
   window.fetch = function (input, init) {
     const path = pathOf(input);
     const promise = origFetch(input, init);
-    if (!path || !path.startsWith('/api/model-jobs')) return promise;
+    if (pageAnnounces() || !path || !/^\/api\/model-jobs(?:\/|$)/.test(path)) return promise;
     const method = methodOf(input, init);
     const rest = path.slice('/api/model-jobs'.length).split('/').filter(Boolean);
 
     try {
+      // Stock servers require the same job authorization for notification
+      // stops as for page requests. Keep it in this page only while active.
+      const headers = (init && init.headers) || (input && input.headers);
+      const auth = headers ? new Headers(headers).get('risu-auth') : null;
       if (rest.length === 0 && method === 'POST') {
         let req = null;
         try { req = JSON.parse(init && typeof init.body === 'string' ? init.body : 'null'); } catch (e) {}
         if (req && (req.kind || 'main') === 'main') {
-          promise.then((res) => {
-            if (res.ok || res.status === 409) {
-              res.clone().json().then((j) => track(j && j.jobId, req.modelLabel || req.model)).catch(() => {});
-            }
-          }).catch(() => {});
+          const model = req.modelLabel || req.model;
+          return promise.then((res) => {
+            if (!res.ok && res.status !== 409) return res;
+            return observeMetadata(res, (j) => track(j && j.jobId, model, auth));
+          });
         }
       } else if (rest.length === 0 && method === 'GET') {
-        promise.then((res) => {
-          if (!res.ok) return;
-          res.clone().json().then((j) => {
+        return promise.then((res) => {
+          if (!res.ok) return res;
+          return observeMetadata(res, (j) => {
             for (const job of (j && j.jobs) || []) {
-              if (job.kind === 'main' && job.status === 'running') track(job.id, job.modelLabel || job.model);
+              if (job.kind === 'main' && job.status === 'running') track(job.id, job.modelLabel || job.model, auth);
             }
-          }).catch(() => {});
-        }).catch(() => {});
-      } else if (rest.length === 2 && rest[1] === 'stream' && method === 'GET' && jobs.has(rest[0])) {
-        const id = rest[0];
+          });
+        });
+      }
+
+      const id = rest[0];
+      const job = jobs.get(id);
+      if (!job || job.ended) return promise;
+      if (auth) job.auth = auth;
+      if (rest.length === 2 && rest[1] === 'stream' && method === 'GET') {
         promise.then((res) => {
-          const job = jobs.get(id);
-          if (!job) return;
+          if (job.ended) return;
           const up = Number(res.headers.get('x-model-job-upstream-status'));
           if (up >= 400) job.upstreamFailed = true;
-          if (res.ok) readStream(id, res.clone());
+          if (res.ok) job.reading = readStream(id, res.clone());
         }).catch(() => {});
-      } else if (rest.length === 2 && rest[1] === 'claim' && method === 'POST' && jobs.has(rest[0])) {
-        const job = jobs.get(rest[0]);
-        end(rest[0], job.lastStatus === 'failed' || job.upstreamFailed ? 'failed' : 'done');
-      } else if (rest.length === 1 && method === 'DELETE' && jobs.has(rest[0])) {
-        end(rest[0], 'stopped');
-      } else if (rest.length === 1 && method === 'GET' && jobs.has(rest[0])) {
-        const id = rest[0];
+      } else if (rest.length === 2 && rest[1] === 'claim' && method === 'POST') {
+        promise.catch(() => null).then(async (res) => {
+          // A failed claim alone proves nothing. The page may already have
+          // confirmed a terminal status via GET before its collection request.
+          const confirmed = job.lastStatus === 'done' || job.lastStatus === 'failed';
+          if (job.ended || (!confirmed && (!res || !res.ok || res.redirected))) return;
+          // Give the clone time to drain, but don't keep a stalled reader alive indefinitely.
+          if (job.reading) await Promise.race([job.reading, new Promise((r) => setTimeout(r, 1500))]);
+          if (!job.ended) end(id, job.lastStatus === 'failed' || job.upstreamFailed ? 'failed' : 'done');
+        }).catch(() => {});
+      } else if (rest.length === 1 && method === 'DELETE') {
         promise.then((res) => {
-          if (!res.ok) return;
-          res.clone().json().then((j) => {
+          if (res.ok && !res.redirected && !job.ended) end(id, 'stopped');
+        }).catch(() => {});
+      } else if (rest.length === 1 && method === 'GET') {
+        return promise.then((res) => {
+          if (!res.ok) return res;
+          return observeMetadata(res, (j) => {
             const status = j && (j.status || (j.job && j.job.status));
-            if (!status) return;
-            const job = jobs.get(id);
-            if (!job) return;
+            if (!status || job.ended) return;
             job.lastStatus = status;
             if (status === 'aborted') end(id, 'stopped');
-          }).catch(() => {});
-        }).catch(() => {});
+          });
+        });
       }
     } catch (e) {}
     return promise;
@@ -387,6 +416,7 @@
   // and the request does not use `/api/model-jobs` (e.g. plugin providers).
   const domWatch = (() => {
     let seq = 0;
+    let ignoredSpinner = null;
     let active = null; // { jobId, baseIdx, baseText, lastChars, lastStage, lastThinking, aborted, endTimer, pollTimer }
 
     const findSpinner = () => document.querySelector('button[aria-labelledby="cancel"] .loadmove');
@@ -484,6 +514,12 @@
         return;
       }
       const spinner = findSpinner();
+      // A model job can finish while its cancel button still shows stage 4.
+      // Re-arm only when that spinner disappears or a new one replaces it.
+      if (ignoredSpinner) {
+        if (spinner && ignoredSpinner.isConnected !== false) return;
+        ignoredSpinner = null;
+      }
       if (spinner) {
         if (!active) {
           const base = readNewestChat();
@@ -536,8 +572,10 @@
       isActive: () => active !== null,
       currentStage,
       yieldToModelJob: () => { if (active) finish(true); },
-      stop: () => {
-        if (active) active.aborted = true;
+      ignoreCurrentSpinner: () => { ignoredSpinner = findSpinner(); },
+      stop: (jobId) => {
+        if (!active || active.jobId !== jobId) return;
+        active.aborted = true;
         const btn = document.querySelector('button[aria-labelledby="cancel"]');
         if (btn) btn.click();
       },
@@ -550,9 +588,14 @@
     if (jobId.startsWith('chat:')) {
       window.dispatchEvent(new CustomEvent('pocketrisu:stop', { detail: { id: jobId.slice(5) } }));
     } else if (jobId.startsWith('dom:')) {
-      domWatch.stop();
+      domWatch.stop(jobId);
     } else {
-      window.fetch('/api/model-jobs/' + encodeURIComponent(jobId), { method: 'DELETE' }).catch(() => {});
+      const job = jobs.get(jobId);
+      if (!job || job.ended) return;
+      window.fetch(location.origin + '/api/model-jobs/' + encodeURIComponent(jobId), {
+        method: 'DELETE', redirect: 'error',
+        headers: job.auth ? { 'risu-auth': job.auth } : undefined,
+      }).catch(() => {});
     }
   };
   window.__pocketRisuOpenChat = (jobId) => {

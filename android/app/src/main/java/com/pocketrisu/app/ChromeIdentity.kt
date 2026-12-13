@@ -11,13 +11,11 @@ import androidx.webkit.WebViewFeature
  * as Safari: Google refuses to sign in inside a web view ("this browser or app
  * may not be secure"), and the server sits behind Google login.
  *
- * A WebView tells on itself in three places, so all three are changed:
+ * Adjust both parts of the browser identity:
  * - the User-Agent string ("; wv", "Version/4.0", "Build/…") → Chrome's own
  *   reduced form;
  * - the User-Agent client hints (Sec-CH-UA, navigator.userAgentData), whose
- *   brand is "Android WebView" → "Google Chrome";
- * - the X-Requested-With header carrying the app's package name → not sent,
- *   where the WebView still lets an app turn it off (WebView 145 no longer does).
+ *   brand is "Android WebView" → "Google Chrome".
  *
  * The version is the WebView's own: it is the same Chromium as Chrome.
  */
@@ -48,10 +46,6 @@ object ChromeIdentity {
                     .setMobile(true)
                     .build(),
             )
-        }
-
-        if (WebViewFeature.isFeatureSupported(WebViewFeature.REQUESTED_WITH_HEADER_ALLOW_LIST)) {
-            WebSettingsCompat.setRequestedWithHeaderOriginAllowList(settings, emptySet())
         }
     }
 }

@@ -298,7 +298,7 @@ private struct LiquidGlassSetupView: View {
                 Circle().fill(Color(red: 0.204, green: 0.827, blue: 0.600)).frame(width: 8, height: 8)
                 Circle().fill(Color(red: 0.545, green: 0.361, blue: 0.965)).frame(width: 8, height: 8)
             }
-            Text(isInitialSetup ? "PocketRisu / RisuAI 시작하기" : "RisuLive 설정")
+            Text(isInitialSetup ? "RisuLive 시작하기" : "RisuLive 설정")
                 .font(.largeTitle.weight(.bold))
                 .foregroundStyle(.white)
             Text(isInitialSetup

@@ -152,7 +152,7 @@ object GenerationTracker {
     }
 
     fun requestStop(jobId: String) {
-        onStopRequested?.invoke(jobId)
+        if (jobs.containsKey(jobId)) onStopRequested?.invoke(jobId)
     }
 
     /** API 36 diagnostic: checks whether our live notification satisfies Live Update promotion rules. */

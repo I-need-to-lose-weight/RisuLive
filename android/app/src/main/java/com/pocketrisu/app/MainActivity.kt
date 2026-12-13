@@ -811,7 +811,7 @@ class MainActivity : ComponentActivity() {
         val pad = (24 * resources.displayMetrics.density).toInt()
         setPadding(pad, pad, pad, pad)
         addView(TextView(context).apply {
-            text = "PocketRisu / RisuAI 연결"
+            text = "RisuLive 시작하기"
             textSize = 20f
             setTextColor(Color.WHITE)
             gravity = Gravity.CENTER

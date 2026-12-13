@@ -22,12 +22,17 @@ class GenerationService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        // Notification actions are service starts too. finish() needs the latest id.
+        lastStartId = startId
         if (intent?.action == ACTION_STOP_JOB) {
             val jobId = intent.getStringExtra(EXTRA_JOB_ID)
-            if (!jobId.isNullOrEmpty()) GenerationTracker.requestStop(jobId)
+            if (!GenerationTracker.isRunning) {
+                stopSelf(startId)
+            } else if (!jobId.isNullOrEmpty()) {
+                GenerationTracker.requestStop(jobId)
+            }
             return START_NOT_STICKY
         }
-        lastStartId = startId
         val fg = GenerationTracker.attach(this)
         if (fg == null) {
             // The generation ended before the service came up. startForeground is
