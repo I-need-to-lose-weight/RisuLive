@@ -1,6 +1,6 @@
-# PocketRisu App (Android & iOS / iPadOS)
+# RisuLive (Android & iOS / iPadOS)
 
-셀프호스팅 [PocketRisu](https://github.com/kwaroran/RisuAI) 웹앱을 모바일·태블릿에서 안정적으로 쓰기 위한 네이티브 래퍼 앱입니다.
+셀프호스팅 [PocketRisu](https://github.com/PocketRisu/PocketRisu) 서버와 원본 [RisuAI](https://risuai.xyz) 웹앱을 모바일·태블릿에서 안정적으로 쓰기 위한 네이티브 래퍼 앱입니다. (이전 이름: PocketRisu App)
 
 브라우저에서 다른 앱으로 전환할 때 생성이 끊기는 문제를 해결하고, **Android 실시간 알림(Live Updates / One UI Now Bar)** 과 **iOS/iPadOS 라이브 액티비티(Live Activity / Dynamic Island)** 로 생성 진행 상황을 실시간으로 보여 줍니다.
 
@@ -46,10 +46,10 @@
 
 ## 설치 방법
 
-[Releases](../../releases) 페이지에서 최신 `PocketRisu-Android.apk` 또는 `PocketRisu-iOS.ipa`를 받으세요.
+[Releases](../../releases) 페이지에서 최신 `RisuLive-Android.apk` 또는 `RisuLive-iOS.ipa`를 받으세요.
 
 ### Android (Android 10 이상, Live Update / Now Bar는 Android 16 / One UI 8 이상)
-1. `PocketRisu-Android.apk` 설치 (출처를 알 수 없는 앱 허용 필요)
+1. `RisuLive-Android.apk` 설치 (출처를 알 수 없는 앱 허용 필요)
 2. 앱 실행 후 본인 PocketRisu 서버 주소 입력 (예: `https://risu.example.com` 또는 `http://192.168.0.10:6001`)
 3. **Samsung One UI 8+에서 Now Bar가 안 보일 때**:
    - **설정 › 개발자 옵션 › 모든 앱에 실시간 알림 표시(Live notifications for all apps)** 를 켜세요.
@@ -58,9 +58,9 @@
 ### iOS / iPadOS (iOS / iPadOS 17 이상)
 > 백그라운드 유지를 위해 무음 오디오 모드를 사용하므로 App Store 대신 서명 안 된 `.ipa`로 배포합니다.
 
-1. [Sideloadly](https://sideloadly.io/), AltStore, SideStore 등으로 `PocketRisu-iOS.ipa`에 본인 Apple ID로 서명해 설치합니다.
+1. [Sideloadly](https://sideloadly.io/), AltStore, SideStore 등으로 `RisuLive-iOS.ipa`에 본인 Apple ID로 서명해 설치합니다.
 2. 앱 실행 후 본인 PocketRisu 서버 주소를 입력합니다.
-3. 이후 설정을 바꾸고 싶을 때는 **홈 화면 앱 아이콘 길게 누르기 › 설정**, 외장 키보드 **`Cmd+,`**, 또는 iOS **설정 앱 › PocketRisu**를 사용하면 됩니다. **`Cmd+R`** 로 새로고침할 수 있습니다.
+3. 이후 설정을 바꾸고 싶을 때는 **홈 화면 앱 아이콘 길게 누르기 › 설정**, 외장 키보드 **`Cmd+,`**, 또는 iOS **설정 앱 › RisuLive**를 사용하면 됩니다. **`Cmd+R`** 로 새로고침할 수 있습니다.
 
 ---
 

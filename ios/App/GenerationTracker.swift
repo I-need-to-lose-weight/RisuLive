@@ -170,7 +170,7 @@ final class GenerationTracker {
         let state = GenerationAttributes.ContentState(phase: initialPhase, chars: 0, charsPerSec: nil, preview: "", endedAt: nil)
         let attributes = GenerationAttributes(jobId: jobId,
                                               title: title,
-                                              model: model.isEmpty ? "PocketRisu" : model,
+                                              model: model.isEmpty ? "RisuLive" : model,
                                               startedAt: Date())
         var activity: Activity<GenerationAttributes>?
         if ActivityAuthorizationInfo().areActivitiesEnabled {

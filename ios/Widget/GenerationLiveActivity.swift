@@ -261,7 +261,7 @@ private extension GenerationAttributes {
     var primaryHeading: String {
         if !title.isEmpty { return title }
         if !model.isEmpty { return model }
-        return "PocketRisu"
+        return "RisuLive"
     }
 
     var deepLinkURL: URL? {

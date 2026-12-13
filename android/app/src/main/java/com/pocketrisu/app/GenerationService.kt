@@ -60,7 +60,7 @@ class GenerationService : Service() {
 
     private fun acquireWakeLock() {
         val wl = wakeLock ?: getSystemService(PowerManager::class.java)
-            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "PocketRisu:Generation")
+            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "RisuLive:Generation")
             .apply { setReferenceCounted(false) }
             .also { wakeLock = it }
         if (!wl.isHeld) wl.acquire(WAKE_LOCK_TIMEOUT_MS)
@@ -80,7 +80,7 @@ class GenerationService : Service() {
     private fun placeholder(): Notification =
         NotificationCompat.Builder(this, PocketRisuApp.CHANNEL_LIVE)
             .setSmallIcon(R.drawable.ic_stat_cube)
-            .setContentTitle("PocketRisu")
+            .setContentTitle("RisuLive")
             .setSilent(true)
             .build()
 

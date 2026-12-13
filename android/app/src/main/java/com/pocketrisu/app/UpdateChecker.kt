@@ -24,7 +24,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Checks GitHub Releases for a newer PocketRisu-App version, downloads the
+ * Checks GitHub Releases for a newer RisuLive version, downloads the
  * release APK into cache with progress UI, and hands it to Android's package
  * installer via FileProvider.
  */
@@ -38,8 +38,8 @@ object UpdateChecker {
     )
 
     private const val TAG = "UpdateChecker"
-    private const val LATEST_API = "https://api.github.com/repos/I-need-to-lose-weight/PocketRisu-App/releases/latest"
-    private const val RELEASES_PAGE = "https://github.com/I-need-to-lose-weight/PocketRisu-App/releases/latest"
+    private const val LATEST_API = "https://api.github.com/repos/I-need-to-lose-weight/RisuLive/releases/latest"
+    private const val RELEASES_PAGE = "https://github.com/I-need-to-lose-weight/RisuLive/releases/latest"
     private const val RESUME_COOLDOWN_MS = 30L * 60 * 1000
     private const val KEY_LAST_CHECK = "update_last_check_ms"
     private const val KEY_SKIPPED_TAG = "update_skipped_tag"
@@ -193,8 +193,8 @@ object UpdateChecker {
         val appCtx = activity.applicationContext
         io.execute {
             val dir = File(appCtx.cacheDir, "updates").apply { mkdirs() }
-            val temp = File(dir, "PocketRisu-${release.version}.apk.part")
-            val dest = File(dir, "PocketRisu-${release.version}.apk")
+            val temp = File(dir, "RisuLive-${release.version}.apk.part")
+            val dest = File(dir, "RisuLive-${release.version}.apk")
             try {
                 temp.delete()
                 dest.delete()
@@ -363,7 +363,7 @@ object UpdateChecker {
                 connectTimeout = 8000
                 readTimeout = 20000
                 setRequestProperty("Accept", accept)
-                setRequestProperty("User-Agent", "PocketRisu-Android/${BuildConfig.VERSION_NAME}")
+                setRequestProperty("User-Agent", "RisuLive-Android/${BuildConfig.VERSION_NAME}")
             }
             val code = conn.responseCode
             if (code in 301..308) {

@@ -1,7 +1,7 @@
 import Foundation
 import UIKit
 
-/// Checks GitHub Releases for a newer PocketRisu-App version.
+/// Checks GitHub Releases for a newer RisuLive version.
 @MainActor
 enum UpdateChecker {
     struct Release: Equatable, Identifiable {
@@ -19,8 +19,8 @@ enum UpdateChecker {
         case failed
     }
 
-    private static let latestAPI = URL(string: "https://api.github.com/repos/I-need-to-lose-weight/PocketRisu-App/releases/latest")!
-    private static let releasesPage = URL(string: "https://github.com/I-need-to-lose-weight/PocketRisu-App/releases/latest")!
+    private static let latestAPI = URL(string: "https://api.github.com/repos/I-need-to-lose-weight/RisuLive/releases/latest")!
+    private static let releasesPage = URL(string: "https://github.com/I-need-to-lose-weight/RisuLive/releases/latest")!
     private static let resumeCooldown: TimeInterval = 30 * 60
     private static let lastCheckKey = "update_last_check_ts"
     private static let skippedTagKey = "update_skipped_tag"
@@ -58,7 +58,7 @@ enum UpdateChecker {
     private static func fetch() async -> CheckResult {
         var req = URLRequest(url: latestAPI, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 10)
         req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
-        req.setValue("PocketRisu-iOS/\(currentVersion)", forHTTPHeaderField: "User-Agent")
+        req.setValue("RisuLive-iOS/\(currentVersion)", forHTTPHeaderField: "User-Agent")
         do {
             let (data, response) = try await URLSession.shared.data(for: req)
             guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {

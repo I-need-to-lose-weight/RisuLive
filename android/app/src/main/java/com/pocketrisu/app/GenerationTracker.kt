@@ -158,7 +158,7 @@ object GenerationTracker {
     /** API 36 diagnostic: checks whether our live notification satisfies Live Update promotion rules. */
     fun hasPromotableCharacteristics(): Boolean? {
         if (Build.VERSION.SDK_INT < 36) return null
-        val sample = Job("diag", 0, "진단", "PocketRisu", System.currentTimeMillis()).apply {
+        val sample = Job("diag", 0, "진단", "RisuLive", System.currentTimeMillis()).apply {
             phase = Phase.WRITING
             chars = 120
             preview = "진단용 미리보기"
@@ -207,7 +207,7 @@ object GenerationTracker {
             return
         }
         val wasRunning = isRunning
-        val job = Job(jobId, nextNotificationId++, title, model.ifEmpty { "PocketRisu" }, System.currentTimeMillis()).apply {
+        val job = Job(jobId, nextNotificationId++, title, model.ifEmpty { "RisuLive" }, System.currentTimeMillis()).apply {
             phase = phaseFor(stage, chars = 0, thinking = false, extras = false)
         }
         jobs[jobId] = job

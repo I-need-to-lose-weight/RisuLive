@@ -178,7 +178,7 @@ class SettingsActivity : ComponentActivity() {
             note(
                 "응답을 생성하는 동안에는 포그라운드 서비스로 앱을 깨워 둡니다. " +
                     "그래도 백그라운드에서 끊기면 배터리 최적화에서 제외하고, " +
-                    "Samsung이라면 설정 › 배터리 › 백그라운드 사용 제한에서 PocketRisu를 '사용 안 함 앱'에서 빼 주세요."
+                    "Samsung이라면 설정 › 배터리 › 백그라운드 사용 제한에서 RisuLive를 '사용 안 함 앱'에서 빼 주세요."
             )
         )
 

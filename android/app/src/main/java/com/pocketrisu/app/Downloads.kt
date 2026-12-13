@@ -211,7 +211,7 @@ class Downloads(private val context: Context) {
         val ext = MimeTypeMap.getSingleton().getExtensionFromMimeType(mime)
         if (name.isEmpty() || name == "." || name == ".." || name.equals("downloadfile.bin", ignoreCase = true)) {
             val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.ROOT).format(Date())
-            name = if (ext != null) "PocketRisu_$stamp.$ext" else "PocketRisu_$stamp"
+            name = if (ext != null) "RisuLive_$stamp.$ext" else "RisuLive_$stamp"
         } else if (ext != null && (!name.contains('.') || name.endsWith(".bin", ignoreCase = true))) {
             val base = if (name.endsWith(".bin", ignoreCase = true)) name.dropLast(4) else name
             name = "$base.$ext"

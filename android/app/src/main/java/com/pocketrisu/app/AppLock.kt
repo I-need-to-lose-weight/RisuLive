@@ -175,7 +175,7 @@ object AppLock {
     /** Shows Android's native BiometricPrompt. Returns CancellationSignal so caller can cancel on stop. */
     fun promptBiometric(
         activity: Activity,
-        title: String = "PocketRisu 잠금 해제",
+        title: String = "RisuLive 잠금 해제",
         subtitle: String = "생체인식으로 잠금을 해제하세요.",
         onSuccess: () -> Unit,
         onFallbackToPin: () -> Unit = {},

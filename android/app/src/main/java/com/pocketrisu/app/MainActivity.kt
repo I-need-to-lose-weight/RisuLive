@@ -53,7 +53,7 @@ import org.json.JSONObject
 
 class MainActivity : ComponentActivity() {
     companion object {
-        private const val TAG = "PocketRisu"
+        private const val TAG = "RisuLive"
         private const val MATCH = ViewGroup.LayoutParams.MATCH_PARENT
         private const val BACK_PRESS_WINDOW_MS = 2000L
         private val IN_APP_DOMAINS = listOf(
@@ -246,7 +246,7 @@ class MainActivity : ComponentActivity() {
         val view = PinLockView(
             activity = this,
             mode = PinLockView.Mode.UNLOCK,
-            titleText = "PocketRisu 잠금",
+            titleText = "RisuLive 잠금",
             subtitleText = "PIN 4자리를 입력해 잠금을 해제하세요.",
             allowBiometric = AppLock.isBiometricEnabled(this),
             allowCancel = false,

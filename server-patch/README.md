@@ -1,6 +1,6 @@
 # 선택적 서버 패치 (`pocketrisu-native-events.patch`)
 
-순정 PocketRisu 서버를 그대로 써도 PocketRisu App의 핵심 기능(백그라운드 유지, 실시간 알림, 4단계 컬러, 프리뷰, 중지, 완료 푸시)은 모두 동작합니다.
+순정 PocketRisu 서버를 그대로 써도 RisuLive 앱의 핵심 기능(백그라운드 유지, 실시간 알림, 4단계 컬러, 프리뷰, 중지, 완료 푸시)은 모두 동작합니다.
 
 이 패치를 본인 PocketRisu 서버에 적용하면 웹앱이 내부 생성 상태를 `pocketrisu:generation` 이벤트로 직접 알려 주어 다음이 추가로 개선됩니다:
 

@@ -12,5 +12,5 @@ dependencyResolutionManagement {
         mavenCentral()
     }
 }
-rootProject.name = "PocketRisu"
+rootProject.name = "RisuLive"
 include(":app")
