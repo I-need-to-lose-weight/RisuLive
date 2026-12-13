@@ -1,5 +1,6 @@
 import ActivityKit
 import Foundation
+import ImageIO
 import UIKit
 import UserNotifications
 
@@ -51,12 +52,62 @@ final class GenerationTracker {
         }
     }
 
+    /// Keep presentation data out of immutable attributes. Privacy can then
+    /// change during a generation without restarting its Live Activity.
+    private func presentation(_ t: Tracked) -> GenerationAttributes.ContentState {
+        var state = t.state
+        let options = NotificationOptions.current
+        state.statusOnly = options.statusOnly
+        if !options.avatar { state.avatar = nil }
+        if !options.preview { state.preview = "" }
+        if options.statusOnly {
+            state.title = nil
+            state.model = nil
+            state.chars = 0
+            state.charsPerSec = nil
+        }
+        // Include attributes, JSON escaping and the base64 overhead in the budget.
+        let encoder = JSONEncoder()
+        func fits() -> Bool {
+            guard let attributes = try? encoder.encode(t.attributes),
+                  let content = try? encoder.encode(state) else { return false }
+            return attributes.count + content.count <= 3850
+        }
+        if !fits() { state.avatar = nil }
+        if !fits() { state.preview = "" }
+        if !fits() { state.title = nil; state.model = nil }
+        return state
+    }
+
+    func refreshOptions() {
+        let options = NotificationOptions.current
+        if !options.avatar || !options.preview {
+            UNUserNotificationCenter.current().removeAllDeliveredNotifications()
+        }
+        for id in Array(tracked.keys) {
+            if !options.avatar { tracked[id]?.state.avatar = nil }
+            if !options.preview { tracked[id]?.state.preview = "" }
+            schedulePush(id, immediate: true)
+        }
+    }
+
     // MARK: Events from the page
 
     func handle(_ body: [String: Any]) {
         guard let type = body["type"] as? String,
-              let jobId = body["jobId"] as? String, !jobId.isEmpty else { return }
+              let jobId = body["jobId"] as? String, !jobId.isEmpty, jobId.utf8.count <= 512 else { return }
         switch type {
+        case "avatar":
+            guard NotificationOptions.current.avatar, tracked[jobId] != nil,
+                  let jpeg = body["jpeg"] as? String, jpeg.utf8.count <= 2000,
+                  let data = Data(base64Encoded: jpeg),
+                  let source = CGImageSourceCreateWithData(data as CFData, nil),
+                  CGImageSourceGetType(source) as String? == "public.jpeg",
+                  let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [String: Any],
+                  properties[kCGImagePropertyPixelWidth as String] as? Int == 48,
+                  properties[kCGImagePropertyPixelHeight as String] as? Int == 48 else { return }
+            tracked[jobId]?.state.avatar = data
+            schedulePush(jobId)
         case "start":
             start(jobId: jobId,
                   title: body["title"] as? String ?? "",
@@ -64,7 +115,7 @@ final class GenerationTracker {
                   stage: body["stage"] as? Int ?? 0)
         case "progress":
             progress(jobId: jobId,
-                     chars: body["chars"] as? Int ?? 0,
+                     chars: min(1_000_000_000, max(0, body["chars"] as? Int ?? 0)),
                      preview: body["preview"] as? String ?? "",
                      thinking: body["thinking"] as? Bool ?? false,
                      extras: body["extras"] as? Bool ?? false,
@@ -135,7 +186,7 @@ final class GenerationTracker {
         for (jobId, var t) in tracked where t.activity == nil && !t.state.isFinished {
             do {
                 t.activity = try Activity.request(attributes: t.attributes,
-                                                  content: .init(state: t.state, staleDate: nil),
+                                                  content: .init(state: presentation(t), staleDate: nil),
                                                   pushType: nil)
                 t.lastPushed = Date()
                 tracked[jobId] = t
@@ -167,22 +218,20 @@ final class GenerationTracker {
             return
         }
         let initialPhase = Self.phaseFor(stage: stage, chars: 0, thinking: false, extras: false)
-        let state = GenerationAttributes.ContentState(phase: initialPhase, chars: 0, charsPerSec: nil, preview: "", endedAt: nil)
-        let attributes = GenerationAttributes(jobId: jobId,
-                                              title: title,
-                                              model: model.isEmpty ? "RisuLive" : model,
-                                              startedAt: Date())
-        var activity: Activity<GenerationAttributes>?
+        let state = GenerationAttributes.ContentState(phase: initialPhase, chars: 0, charsPerSec: nil,
+                                                      preview: "", endedAt: nil,
+                                                      title: String(title.prefix(64)), model: String(model.prefix(64)))
+        let attributes = GenerationAttributes(jobId: jobId, startedAt: Date())
+        var job = Tracked(attributes: attributes, state: state, lastPushed: Date(), lastEvent: Date())
         if ActivityAuthorizationInfo().areActivitiesEnabled {
             do {
-                activity = try Activity.request(attributes: attributes,
-                                                content: .init(state: state, staleDate: nil),
-                                                pushType: nil)
+                job.activity = try Activity.request(attributes: attributes,
+                    content: .init(state: presentation(job), staleDate: nil), pushType: nil)
             } catch {
                 NSLog("[Generation] Live Activity refused: \(error)")
             }
         }
-        tracked[jobId] = Tracked(attributes: attributes, activity: activity, state: state, lastPushed: Date(), lastEvent: Date())
+        tracked[jobId] = job
         KeepAlive.shared.start()
         startWatchdog()
     }
@@ -195,7 +244,7 @@ final class GenerationTracker {
         t.lastEvent = now
         if chars > 0 && t.firstTextAt == nil { t.firstTextAt = now }
         t.state.chars = chars
-        t.state.preview = Self.clip(preview)
+        t.state.preview = NotificationOptions.current.preview ? Self.clip(preview) : ""
         let previousPhase = t.state.phase
         let phase = Self.phaseFor(stage: stage, chars: chars, thinking: thinking, extras: extras)
         t.state.phase = phase
@@ -232,14 +281,14 @@ final class GenerationTracker {
     private func finish(jobId: String, phase: GenerationAttributes.ContentState.Phase, chars: Int?, preview: String?) {
         guard var t = tracked[jobId] else { return }
         t.state.phase = phase
-        if let chars { t.state.chars = chars }
-        if let preview { t.state.preview = Self.clip(preview) }
+        if let chars { t.state.chars = min(1_000_000_000, max(0, chars)) }
+        if let preview { t.state.preview = NotificationOptions.current.preview ? Self.clip(preview) : "" }
         t.state.endedAt = Date()
         tracked[jobId] = t
         if UIApplication.shared.applicationState != .active {
-            notify(phase: phase, attributes: t.attributes, chars: t.state.chars, preview: t.state.preview)
+            notify(t)
         }
-        end(jobId: jobId, finalState: t.state)
+        end(jobId: jobId, finalState: presentation(t))
     }
 
     private func end(jobId: String, finalState: GenerationAttributes.ContentState?) {
@@ -248,14 +297,14 @@ final class GenerationTracker {
         let previousUpdate = updateTasks.removeValue(forKey: jobId)
         if let activity = t.activity {
             let state = finalState ?? {
-                var s = t.state
+                var s = presentation(t)
                 s.phase = .stopped
                 s.endedAt = Date()
                 return s
             }()
             // A finished answer stays on the Lock Screen for a while; a stop
             // or a lost page goes away at once.
-            let policy: ActivityUIDismissalPolicy = state.phase == .done || state.phase == .failed
+            let policy: ActivityUIDismissalPolicy = UIApplication.shared.applicationState != .active && (state.phase == .done || state.phase == .failed)
                 ? .after(Date().addingTimeInterval(15 * 60))
                 : .immediate
             Task {
@@ -309,7 +358,7 @@ final class GenerationTracker {
         guard var t = tracked[jobId], let activity = t.activity else { return }
         t.lastPushed = Date()
         tracked[jobId] = t
-        let state = t.state
+        let state = presentation(t)
         let previous = updateTasks[jobId]
         updateTasks[jobId] = Task {
             _ = await previous?.value
@@ -330,26 +379,30 @@ final class GenerationTracker {
         }
     }
 
-    private func notify(phase: GenerationAttributes.ContentState.Phase, attributes: GenerationAttributes?, chars: Int, preview: String) {
+    private func notify(_ t: Tracked) {
+        let state = presentation(t)
+        guard state.phase == .done || state.phase == .failed else { return }
         let content = UNMutableNotificationContent()
-        let statusLabel: String
-        switch phase {
-        case .done: statusLabel = "응답 완료"
-        case .failed: statusLabel = "생성 실패"
-        default: return
+        let status = state.phase == .done ? "응답 완료" : "생성 실패"
+        let title = state.title ?? ""
+        content.title = title.isEmpty ? status : "\(title) · \(status)"
+        if state.statusOnly != true {
+            content.subtitle = state.summary(since: t.attributes.startedAt)
+            let tail = Self.flatten(state.preview)
+            content.body = tail.isEmpty ? (state.model ?? "") : String(tail.suffix(160))
+            if let data = state.avatar {
+                let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".jpg")
+                if (try? data.write(to: file)) != nil {
+                    if let attachment = try? UNNotificationAttachment(identifier: "character", url: file) {
+                        content.attachments = [attachment]
+                    } else {
+                        try? FileManager.default.removeItem(at: file)
+                    }
+                }
+            }
         }
-        let charTitle = attributes?.title ?? ""
-        content.title = charTitle.isEmpty ? statusLabel : "\(charTitle) · \(statusLabel)"
-        var subParts: [String] = []
-        if let model = attributes?.model, !model.isEmpty { subParts.append(model) }
-        if chars > 0 { subParts.append("\(chars.formatted())자") }
-        content.subtitle = subParts.joined(separator: " · ")
-        let tail = Self.flatten(preview)
-        content.body = tail.isEmpty ? "탭해서 확인하세요." : String(tail.suffix(160))
         content.sound = .default
-        if let jobId = attributes?.jobId, !jobId.isEmpty {
-            content.userInfo = ["jobId": jobId]
-        }
+        content.userInfo = ["jobId": t.attributes.jobId]
         let request = UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)
         UNUserNotificationCenter.current().add(request)
     }

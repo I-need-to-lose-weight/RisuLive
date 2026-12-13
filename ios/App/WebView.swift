@@ -1,10 +1,13 @@
 import SwiftUI
 import UIKit
 import WebKit
+import Photos
+import ImageIO
 
 struct WebView: UIViewRepresentable {
     let url: URL
     let strongKeepAlive: Bool
+    let options: NotificationOptions
     let reloadToken: Int
     @Binding var loadError: String?
     @Binding var isLoading: Bool
@@ -32,13 +35,9 @@ struct WebView: UIViewRepresentable {
             config.applicationNameForUserAgent = "Version/\(safariVer) Mobile/15E148 Safari/604.1"
         }
 
-        let allowedOrigin = Self.normalizedOrigin(of: url)
         let controller = config.userContentController
         controller.add(WeakMessageHandler(context.coordinator), name: "pocketrisu")
-        controller.addUserScript(WKUserScript(source: BridgeScript.source(strongKeepAlive: strongKeepAlive,
-                                                                          allowedOrigin: allowedOrigin),
-                                              injectionTime: .atDocumentStart,
-                                              forMainFrameOnly: true))
+        installBridge(controller, coordinator: context.coordinator)
 
         let webView = WKWebView(frame: .zero, configuration: config)
         webView.navigationDelegate = context.coordinator
@@ -60,9 +59,23 @@ struct WebView: UIViewRepresentable {
         return webView
     }
 
+    private func installBridge(_ controller: WKUserContentController, coordinator: Coordinator) {
+        coordinator.options = options
+        let source = BridgeScript.source(strongKeepAlive: strongKeepAlive,
+                                         allowedOrigin: Self.normalizedOrigin(of: url), options: options)
+        controller.removeAllUserScripts()
+        controller.addUserScript(WKUserScript(source: source, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+    }
+
     func updateUIView(_ uiView: WKWebView, context: Context) {
         context.coordinator.onLoadError = { loadError = $0 }
         context.coordinator.onLoadingChanged = { isLoading = $0 }
+        if context.coordinator.options != options {
+            installBridge(uiView.configuration.userContentController, coordinator: context.coordinator)
+            if let current = uiView.url, Self.normalizedOrigin(of: current) == Self.normalizedOrigin(of: url) {
+                uiView.evaluateJavaScript(options.script)
+            }
+        }
         if context.coordinator.lastReloadToken != reloadToken {
             context.coordinator.lastReloadToken = reloadToken
             DispatchQueue.main.async { context.coordinator.onLoadingChanged(true) }
@@ -82,6 +95,7 @@ struct WebView: UIViewRepresentable {
         var onLoadError: (String?) -> Void
         var onLoadingChanged: (Bool) -> Void
         var lastReloadToken = 0
+        var options: NotificationOptions?
         weak var webView: WKWebView?
         private var downloads: [ObjectIdentifier: URL] = [:]
         private var pendingOpenJobId: String?
@@ -121,7 +135,58 @@ struct WebView: UIViewRepresentable {
             guard message.frameInfo.isMainFrame,
                   Self.matchesOrigin(message.frameInfo.securityOrigin, home: home),
                   let body = message.body as? [String: Any] else { return }
+            if body["type"] as? String == "save-image" {
+                if message.webView === webView, let key = body["key"] as? String { offerImageSave(key) }
+                return
+            }
             MainActor.assumeIsolated { GenerationTracker.shared.handle(body) }
+        }
+
+        private func offerImageSave(_ key: String) {
+            guard !key.isEmpty, key.count <= 32 else { return }
+            let menu = UIAlertController(title: nil, message: nil, preferredStyle: .actionSheet)
+            menu.addAction(UIAlertAction(title: "사진에 저장", style: .default) { [weak self] _ in
+                Task { await self?.saveImage(key) }
+            })
+            menu.addAction(UIAlertAction(title: "취소", style: .cancel))
+            present(menu) {}
+        }
+
+        private func saveImage(_ key: String) async {
+            guard let webView, let url = webView.url,
+                  WebView.normalizedOrigin(of: url) == WebView.normalizedOrigin(of: home) else { return }
+            let encoded: String? = await withCheckedContinuation { continuation in
+                webView.callAsyncJavaScript("return await window.__risuReadImage(key)",
+                    arguments: ["key": key], in: nil, in: .page) { result in
+                    continuation.resume(returning: (try? result.get()) as? String)
+                }
+            }
+            guard let encoded, encoded.utf8.count < 28_000_000,
+                  let data = Data(base64Encoded: encoded), data.count <= 20 * 1024 * 1024,
+                  let image = CGImageSourceCreateWithData(data as CFData, nil),
+                  CGImageSourceGetCount(image) > 0 else {
+                showImageResult("이미지를 읽지 못했어요. 파일 크기(최대 20MB)와 접근 권한을 확인하세요.")
+                return
+            }
+            let permission = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
+            guard permission == .authorized || permission == .limited else {
+                showImageResult("설정에서 사진 추가 권한을 허용해 주세요.")
+                return
+            }
+            do {
+                try await PHPhotoLibrary.shared().performChanges {
+                    PHAssetCreationRequest.forAsset().addResource(with: .photo, data: data, options: nil)
+                }
+                showImageResult("사진에 저장했어요.")
+            } catch {
+                showImageResult("이미지를 저장하지 못했어요. " + error.localizedDescription)
+            }
+        }
+
+        private func showImageResult(_ message: String) {
+            let alert = UIAlertController(title: nil, message: message, preferredStyle: .alert)
+            alert.addAction(UIAlertAction(title: "확인", style: .default))
+            present(alert) {}
         }
 
         // The web process was killed (memory pressure while in the background).

@@ -40,6 +40,7 @@ struct RootView: View {
     @Binding var reloadTrigger: Int
     @Binding var showSettings: Bool
     @State private var settings = AppSettings.load()
+    @State private var notificationOptions = NotificationOptions.current
     @State private var loadError: String?
     @State private var isLoading = false
     @State private var availableUpdate: UpdateChecker.Release?
@@ -50,6 +51,7 @@ struct RootView: View {
             if let url = settings.serverURL {
                 WebView(url: url,
                         strongKeepAlive: settings.strongKeepAlive,
+                        options: notificationOptions,
                         reloadToken: reloadTrigger,
                         loadError: $loadError,
                         isLoading: $isLoading)
@@ -171,6 +173,11 @@ struct RootView: View {
     }
 
     private func refreshSettingsIfChanged() {
+        let display = NotificationOptions.current
+        if notificationOptions != display {
+            notificationOptions = display
+            GenerationTracker.shared.refreshOptions()
+        }
         let updated = AppSettings.load()
         guard updated != settings else { return }
         GenerationTracker.shared.pageWasLost(allowRecovery: false)
@@ -238,7 +245,11 @@ private struct LiquidGlassSetupView: View {
     var onClose: (() -> Void)? = nil
 
     @State private var serverText: String = UserDefaults.standard.string(forKey: "server_url") ?? ""
-    @State private var strongKeepAlive: Bool = UserDefaults.standard.object(forKey: "strong_keepalive") as? Bool ?? true
+    @State private var strongKeepAlive: Bool = UserDefaults.standard.object(forKey: "strong_keepalive") as? Bool ?? false
+    @AppStorage("status_only") private var statusOnly = false
+    @AppStorage("show_avatar") private var showAvatar = true
+    @AppStorage("show_preview") private var showPreview = true
+    @State private var sampleFinished = false
     @State private var notificationsAllowed: Bool?
     @State private var liveActivitiesEnabled: Bool = ActivityAuthorizationInfo().areActivitiesEnabled
     @State private var errorMessage: String?
@@ -252,11 +263,13 @@ private struct LiquidGlassSetupView: View {
             VStack(spacing: 22) {
                 headerView
                 serverCard
+                if isInitialSetup { actionButtons }
+                notificationCard
                 optionsCard
                 if !isInitialSetup {
                     toolsCard
+                    actionButtons
                 }
-                actionButtons
             }
             .frame(maxWidth: 520)
             .padding(.horizontal, 20)
@@ -357,6 +370,44 @@ private struct LiquidGlassSetupView: View {
         .liquidGlassSurface(cornerRadius: 24)
     }
 
+    private var notificationCard: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Label("생성 알림", systemImage: "bell.badge")
+                .font(.headline)
+            Toggle("생성 상태만 표시", isOn: $statusOnly)
+            Text("이름, 이미지, 본문, 시간과 통계를 숨깁니다. 진행 중인 알림에도 바로 적용됩니다.")
+                .font(.caption).foregroundStyle(.secondary)
+            Divider()
+            Group {
+                Toggle("캐릭터 아바타", isOn: $showAvatar)
+                Toggle("응답 미리보기", isOn: $showPreview)
+            }.disabled(statusOnly)
+            HStack {
+                Text("알림 미리보기").font(.subheadline)
+                Spacer()
+                Button(sampleFinished ? "생성 중 보기" : "완료 보기") { sampleFinished.toggle() }
+                    .font(.caption)
+            }
+            HStack {
+                VStack(alignment: .leading, spacing: 6) {
+                    let phase = sampleFinished ? "응답 완료" : "응답 생성 중"
+                    Text(statusOnly ? phase : "여울 · \(phase)").font(.headline)
+                    if !statusOnly {
+                        if showPreview { Text("“여기서부터는 내가 길을 알려 줄게.”").font(.subheadline) }
+                        if !sampleFinished { ProgressView(value: 0.75) }
+                        Text(sampleFinished ? "1:32 · 1,840자 · 평균 20자/초" : "1:12 · 1,440자 · 20자/초")
+                            .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                    }
+                }
+                Spacer()
+                if !statusOnly && showAvatar { Text("🦊").font(.largeTitle) }
+            }.padding(14).background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 18))
+        }
+        .padding(20)
+        .tint(Color(red: 0.204, green: 0.827, blue: 0.600))
+        .liquidGlassSurface(cornerRadius: 24)
+    }
+
     private var optionsCard: some View {
         VStack(alignment: .leading, spacing: 14) {
             Label("백그라운드 및 알림", systemImage: "bell.badge")
@@ -365,10 +416,10 @@ private struct LiquidGlassSetupView: View {
 
             Toggle(isOn: $strongKeepAlive) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("강력 유지 모드")
+                    Text("강력 유지 모드 (Web Audio)")
                         .font(.body.weight(.medium))
                         .foregroundStyle(.white)
-                    Text("응답 생성 중 웹 화면이 백그라운드에서 멈추지 않도록 유지합니다.")
+                    Text("기본 무음 재생은 다른 앱 음악과 함께 작동합니다. 생성이 멈출 때만 웹 오디오를 추가로 켜세요.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -555,6 +606,25 @@ private extension View {
     }
 }
 
+/// Updated independently of the server settings so a privacy change never reloads a chat.
+struct NotificationOptions: Equatable {
+    let statusOnly: Bool
+    let avatar: Bool
+    let preview: Bool
+
+    static var current: Self {
+        let d = UserDefaults.standard
+        let statusOnly = d.bool(forKey: "status_only")
+        return Self(statusOnly: statusOnly,
+                    avatar: !statusOnly && d.bool(forKey: "show_avatar"),
+                    preview: !statusOnly && d.bool(forKey: "show_preview"))
+    }
+
+    var script: String {
+        "window.__risuAvatar=\(avatar);window.__risuPreview=\(preview);"
+    }
+}
+
 /// Values from the Settings bundle (설정 앱 › RisuLive) or in-app setup/settings screen.
 struct AppSettings: Equatable, Hashable {
     var serverURL: URL?
@@ -563,7 +633,7 @@ struct AppSettings: Equatable, Hashable {
     /// Must be called once at app launch, NEVER inside `load()` (registering
     /// defaults posts `UserDefaults.didChangeNotification` synchronously).
     static func registerDefaults() {
-        UserDefaults.standard.register(defaults: ["server_url": "", "strong_keepalive": true])
+        UserDefaults.standard.register(defaults: ["server_url": "", "strong_keepalive": false, "status_only": false, "show_avatar": true, "show_preview": true])
     }
 
     static func parseServer(_ input: String) -> URL? {
@@ -580,7 +650,7 @@ struct AppSettings: Equatable, Hashable {
     static func load() -> AppSettings {
         let defaults = UserDefaults.standard
         let raw = defaults.string(forKey: "server_url") ?? ""
-        let strong = defaults.object(forKey: "strong_keepalive") as? Bool ?? true
+        let strong = defaults.object(forKey: "strong_keepalive") as? Bool ?? false
         return AppSettings(serverURL: parseServer(raw), strongKeepAlive: strong)
     }
 }

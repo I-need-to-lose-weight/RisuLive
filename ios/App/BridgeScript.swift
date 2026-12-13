@@ -16,11 +16,12 @@ import Foundation
 ///
 /// Nothing the page does is changed: responses are cloned, never consumed.
 enum BridgeScript {
-    static func source(strongKeepAlive: Bool, allowedOrigin: String) -> String {
+    static func source(strongKeepAlive: Bool, allowedOrigin: String, options: NotificationOptions) -> String {
         let escapedOrigin = allowedOrigin
             .replacingOccurrences(of: "\\", with: "\\\\")
             .replacingOccurrences(of: "\"", with: "\\\"")
         return """
+        \(options.script)
         window.__pocketRisuStrongKeepAlive = \(strongKeepAlive ? "true" : "false");
         window.__pocketRisuAllowedOrigin = "\(escapedOrigin)";
         """ + "\n" + body
@@ -35,7 +36,65 @@ enum BridgeScript {
   window.__pocketRisuNative = true;
 
   const post = (msg) => {
+    if (msg.type === 'end') portraits.delete(msg.jobId);
+    if (window.__risuPreview === false && 'preview' in msg) msg.preview = '';
     try { window.webkit.messageHandlers.pocketrisu.postMessage(msg); } catch (e) {}
+  };
+
+  // Snapshot only the visible sender portrait. A body image, user portrait or
+  // another chat's avatar must never be a fallback for a missing character.
+  const portraits = new Map();
+  const portraitSource = (title) => {
+    const rows = [...document.querySelectorAll('.risu-chat')];
+    const candidates = new Set();
+    for (const row of rows) {
+      const icon = row.querySelector('.shadow-lg.bg-textcolor2[style], [data-character-avatar]');
+      if (!icon || icon.closest('.chattext') || !icon.getClientRects().length) continue;
+      const label = row.querySelector('.chat-width.text-xl > span, span.text-lg, span.text-xl, h2');
+      const name = label ? label.textContent.trim() : '';
+      if (title && name && name !== title) continue;
+      const isChar = row.dataset.role === 'char' || row.dataset.chatIndex === '-1' ||
+        row.querySelector('.button-icon-reroll, .rounded-tl-none') || (title && name === title);
+      if (!isChar || row.dataset.role === 'user' || row.querySelector('.rounded-tr-none')) continue;
+      const css = getComputedStyle(icon).backgroundImage;
+      const match = /^url\(["']?(.*?)["']?\)$/.exec(css);
+      const src = icon.currentSrc || (match && match[1]);
+      if (!src || src.includes('/none.webp')) continue;
+      const url = new URL(src, location.href);
+      if (url.origin === location.origin || url.protocol === 'data:') candidates.add(url.href);
+    }
+    return candidates.size === 1 ? candidates.values().next().value : null;
+  };
+
+  const sendPortrait = async (jobId, title) => {
+    if (!window.__risuAvatar) return;
+    const token = {};
+    portraits.set(jobId, token);
+    try {
+      const src = portraitSource(title);
+      if (!src) return;
+      const img = new Image();
+      img.src = src;
+      await img.decode();
+      if (!window.__risuAvatar || portraits.get(jobId) !== token) return;
+      const side = Math.min(img.naturalWidth, img.naturalHeight);
+      if (!side) return;
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = 48;
+      canvas.getContext('2d').drawImage(img, (img.naturalWidth-side)/2, (img.naturalHeight-side)/2,
+        side, side, 0, 0, 48, 48);
+      for (const quality of [0.72, 0.5, 0.32]) {
+        const jpeg = canvas.toDataURL('image/jpeg', quality).split(',')[1];
+        if (jpeg && jpeg.length <= 2000) {
+          post({ type: 'avatar', jobId, jpeg });
+          break;
+        }
+      }
+    } catch (e) {
+      // Missing, unsupported or cross-origin portrait: keep the phase icon.
+    } finally {
+      if (portraits.get(jobId) === token) portraits.delete(jobId);
+    }
   };
 
   // Stock server jobs, keyed by jobId.
@@ -52,7 +111,7 @@ enum BridgeScript {
 
   const mainJobStage = () => (domWatch.currentStage() === 4 ? 4 : 3);
 
-  const track = (jobId, model, auth) => {
+  const track = (jobId, model, auth, createdHere = false) => {
     if (!jobId || pageAnnounces()) return;
     const existing = jobs.get(jobId);
     if (existing) {
@@ -63,6 +122,7 @@ enum BridgeScript {
     jobs.set(jobId, { auth, chars: 0, tail: '', thought: false, lastStatus: 'running',
                       upstreamFailed: false, ended: false, sentAt: 0, timer: null });
     post({ type: 'start', jobId, model: model || '', stage: mainJobStage() });
+    if (createdHere && domWatch.currentStage()) sendPortrait(jobId, '');
     keepAlive.update();
   };
 
@@ -322,6 +382,7 @@ enum BridgeScript {
     if (d.type === 'start') {
       announced.add(d.id);
       post({ type: 'start', jobId, model: d.model || '', title: d.title || '', stage: d.stage || 0 });
+      if (d.title) sendPortrait(jobId, d.title);
     } else if (d.type === 'progress') {
       post({ type: 'progress', jobId, chars: d.chars || 0, preview: d.preview || '', thinking: !!d.thinking, extras: !!d.extras, stage: d.stage || 0 });
     } else if (d.type === 'end') {
@@ -333,6 +394,58 @@ enum BridgeScript {
 
   // ---- fetch hook ----
   const origFetch = window.fetch.bind(window);
+
+  // Keep WebKit's link and text menus. Only images inside chat bodies
+  // participate, never profile pictures, buttons or sidebar thumbnails.
+  const chatImage = '.risu-chat .chattext img';
+  let holdTimer = 0;
+  const cancelHold = () => { clearTimeout(holdTimer); holdTimer = 0; };
+  document.addEventListener('touchstart', (e) => {
+    cancelHold();
+    const img = e.target;
+    if (!e.isTrusted || e.touches.length !== 1 || !img.matches?.(chatImage) ||
+        img.closest('a,button,[role="button"]') || !img.naturalWidth) return;
+    const src = img.currentSrc || img.src;
+    if (!/^(blob:|data:image\/|https?:)/i.test(src)) return;
+    const {clientX: x, clientY: y} = e.touches[0];
+    const moved = (m) => {
+      const t = m.touches[0];
+      if (!t || Math.hypot(t.clientX - x, t.clientY - y) > 10) cancelHold();
+    };
+    document.addEventListener('touchmove', moved, {passive:true});
+    const reset = () => {
+      cancelHold();
+      document.removeEventListener('touchmove', moved);
+      document.removeEventListener('touchend', reset, true);
+      document.removeEventListener('touchcancel', reset, true);
+    };
+    document.addEventListener('touchend', reset, true);
+    document.addEventListener('touchcancel', reset, true);
+    holdTimer = setTimeout(() => {
+      if (!img.isConnected || (img.currentSrc || img.src) !== src) return;
+      const key = Math.random().toString(36).slice(2);
+      window.__risuReadImage = async (requested) => {
+        if (key !== requested || !img.isConnected || (img.currentSrc || img.src) !== src) return null;
+        const response = await origFetch(src, {credentials:'same-origin'});
+        const limit = 20 * 1024 * 1024;
+        if (!response.ok || Number(response.headers.get('content-length')) > limit) return null;
+        const data = await response.blob();
+        if (data.size > limit) return null;
+        return new Promise((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onerror = reject;
+          reader.onload = () => resolve(reader.result.split(',')[1]);
+          reader.readAsDataURL(data);
+        });
+      };
+      post({type:'save-image', key});
+    }, 550);
+  }, {capture:true, passive:true});
+  document.addEventListener('DOMContentLoaded', () => {
+    const style = document.createElement('style');
+    style.textContent = '.risu-chat .chattext img:not(a img, button img, [role="button"] img) {-webkit-touch-callout:none}';
+    document.head.appendChild(style);
+  }, {once:true});
 
   const pathOf = (input) => {
     try {
@@ -371,7 +484,7 @@ enum BridgeScript {
           const model = req.modelLabel || req.model;
           return promise.then((res) => {
             if (!res.ok && res.status !== 409) return res;
-            return observeMetadata(res, (j) => track(j && j.jobId, model, auth));
+            return observeMetadata(res, (j) => track(j && j.jobId, model, auth, res.ok));
           });
         }
       } else if (rest.length === 0 && method === 'GET') {
@@ -480,7 +593,9 @@ enum BridgeScript {
     const emitProgress = (force) => {
       if (!active) return;
       const spinner = findSpinner();
-      const rawStage = stageOf(spinner);
+      // During the completion grace period the spinner is gone. Keep the last
+      // phase so post-processing never jumps back to writing before completion.
+      const rawStage = stageOf(spinner) || active.lastStage;
       const latest = readNewestChat();
       const isNewMsg = latest.idx > active.baseIdx || (latest.idx === active.baseIdx && latest.text !== active.baseText);
       const text = isNewMsg ? latest.text : '';
@@ -548,6 +663,7 @@ enum BridgeScript {
             pollTimer: setInterval(() => { check(); emitProgress(false); }, 1000),
           };
           post({ type: 'start', jobId: active.jobId, model: '', title: readCharacterTitle(), stage });
+          sendPortrait(active.jobId, '');
           keepAlive.update();
         } else {
           if (active.endTimer) { clearTimeout(active.endTimer); active.endTimer = null; }

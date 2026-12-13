@@ -33,15 +33,14 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Button
-import android.widget.EditText
+import androidx.compose.ui.platform.ComposeView
+import androidx.compose.runtime.*
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
-import android.text.InputType
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
-import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
@@ -67,8 +66,9 @@ class MainActivity : ComponentActivity() {
     private lateinit var rootFrame: FrameLayout
     private lateinit var container: FrameLayout
     private var webView: WebView? = null
-    private var errorOverlay: LinearLayout? = null
-    private var errorDetail: TextView? = null
+    private var refreshStartupOptions: (() -> Unit)? = null
+    private var errorOverlay: View? = null
+    private var loadError by mutableStateOf("")
     private var popupOverlay: LinearLayout? = null
     private var popupWebView: WebView? = null
     private var lockOverlay: PinLockView? = null
@@ -99,7 +99,7 @@ class MainActivity : ComponentActivity() {
     private val askNotifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        enableEdgeToEdge(SystemBarStyle.dark(Color.TRANSPARENT), SystemBarStyle.dark(Color.TRANSPARENT))
+        enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         AppLock.applySecureFlag(this)
         downloads = Downloads(applicationContext)
@@ -154,6 +154,10 @@ class MainActivity : ComponentActivity() {
             }
         })
 
+        GenerationTracker.onOptionsChanged = {
+            refreshStartupOptions?.invoke()
+            applyNotificationOptions()
+        }
         GenerationTracker.onRunningChanged = { running -> applyRendererPriority(running) }
         GenerationTracker.onStopRequested = { jobId -> stopJobInPage(jobId) }
         pendingOpenJobId = intent?.getStringExtra(GenerationTracker.EXTRA_OPEN_JOB_ID)
@@ -228,6 +232,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        GenerationTracker.onOptionsChanged = null
         GenerationTracker.onRunningChanged = null
         GenerationTracker.onStopRequested = null
         closePopup()
@@ -284,11 +289,21 @@ class MainActivity : ComponentActivity() {
 
     // ---- page ----
 
+    private fun applyNotificationOptions() {
+        val view = webView ?: return
+        val current = view.url ?: return
+        val home = settings?.serverUrl ?: return
+        if (AppSettings.originOf(Uri.parse(current)) == AppSettings.originOf(home)) {
+            view.evaluateJavascript(NotificationOptions.load(this).script(), null)
+        }
+    }
+
     private fun showPage() {
         val s = AppSettings.load(this)
         settings = s
         destroyWebView()
         container.removeAllViews()
+        errorOverlay = null
         val url = s.serverUrl
         if (url == null) {
             container.addView(setupView(), FrameLayout.LayoutParams(MATCH, MATCH))
@@ -348,9 +363,13 @@ class MainActivity : ComponentActivity() {
         } else {
             Log.w(TAG, "WebView too old for WebMessageListener: generation tracking is off")
         }
-        val documentStart = WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)
-        if (documentStart) {
-            WebViewCompat.addDocumentStartJavaScript(wv, script, setOf(origin))
+        fun startupScript() = NotificationOptions.load(this).script() + script
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+            var bridge = WebViewCompat.addDocumentStartJavaScript(wv, startupScript(), setOf(origin))
+            refreshStartupOptions = {
+                bridge.remove()
+                bridge = WebViewCompat.addDocumentStartJavaScript(wv, startupScript(), setOf(origin))
+            }
             WebViewCompat.addDocumentStartJavaScript(wv, subframeDownloadScript, setOf("*"))
         }
 
@@ -373,12 +392,13 @@ class MainActivity : ComponentActivity() {
 
             override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
                 pageLoadFailed = false
-                if (!documentStart && url != null && AppSettings.originOf(Uri.parse(url)) == origin) {
-                    view.evaluateJavascript(script, null)
+                if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT) && url != null && AppSettings.originOf(Uri.parse(url)) == origin) {
+                    view.evaluateJavascript(startupScript(), null)
                 }
             }
 
             override fun onPageFinished(view: WebView, url: String?) {
+                applyNotificationOptions()
                 if (!pageLoadFailed) {
                     errorOverlay?.visibility = View.GONE
                     val jobId = pendingOpenJobId
@@ -667,6 +687,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun destroyWebView() {
+        refreshStartupOptions = null
         val wv = webView ?: return
         webView = null
         container.removeView(wv)
@@ -749,120 +770,39 @@ class MainActivity : ComponentActivity() {
         return data.data?.let { arrayOf(it) }
     }
 
-    private fun createErrorOverlay(): LinearLayout {
-        val detail = TextView(this).apply {
-            setTextColor(Color.LTGRAY)
-            gravity = Gravity.CENTER
-            setPadding(0, 16, 0, 32)
-        }
-        errorDetail = detail
-        return LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
-            setBackgroundColor(Color.BLACK)
-            setPadding(48, 48, 48, 48)
-            visibility = View.GONE
-            addView(TextView(context).apply {
-                text = "페이지를 불러오지 못했습니다"
-                textSize = 18f
-                setTextColor(Color.WHITE)
-                gravity = Gravity.CENTER
-            })
-            addView(detail)
-            addView(LinearLayout(context).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER
-                addView(Button(context).apply {
-                    text = "다시 시도"
-                    setOnClickListener {
-                        errorOverlay?.visibility = View.GONE
-                        val wv = webView
-                        val homeUrl = settings?.serverUrl?.toString()
-                        if (wv != null) {
-                            val current = wv.url
-                            if (homeUrl != null && (current.isNullOrEmpty() || (!current.startsWith("http://") && !current.startsWith("https://")))) {
-                                wv.loadUrl(homeUrl)
-                            } else {
-                                wv.reload()
-                            }
-                        } else {
-                            showPage()
-                        }
-                    }
-                })
-                addView(Button(context).apply {
-                    text = "설정 열기"
-                    setOnClickListener { openSettingsActivity() }
-                }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                    marginStart = 24
-                })
-            })
+    private fun createErrorOverlay() = ComposeView(this).apply {
+        visibility = View.GONE
+        setContent {
+            RisuTheme {
+                ConnectScreen(loadError, ::openSettingsActivity) {
+                    visibility = View.GONE
+                    val wv = webView
+                    if (wv == null) showPage()
+                    else if (wv.url?.let { it.startsWith("http://") || it.startsWith("https://") } == true) wv.reload()
+                    else settings?.serverUrl?.let { wv.loadUrl(it.toString()) } ?: showPage()
+                }
+            }
         }
     }
 
     private fun showErrorOverlay(message: String) {
-        errorDetail?.text = message
+        loadError = message
         errorOverlay?.visibility = View.VISIBLE
     }
 
-    private fun setupView() = LinearLayout(this).apply {
-        orientation = LinearLayout.VERTICAL
-        gravity = Gravity.CENTER
-        val pad = (24 * resources.displayMetrics.density).toInt()
-        setPadding(pad, pad, pad, pad)
-        addView(TextView(context).apply {
-            text = "RisuLive 시작하기"
-            textSize = 20f
-            setTextColor(Color.WHITE)
-            gravity = Gravity.CENTER
-        })
-        addView(TextView(context).apply {
-            text = "PocketRisu 서버 주소 또는 원본 RisuAI(https://risuai.xyz) 주소를 입력하세요.\n(예: https://risu.example.com 또는 http://192.168.0.10:6001)"
-            setTextColor(Color.LTGRAY)
-            gravity = Gravity.CENTER
-            setPadding(0, pad / 2, 0, pad)
-        })
-        val input = EditText(context).apply {
-            setText(AppSettings.rawServer(context))
-            hint = "https://risu.example.com 또는 https://risuai.xyz"
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
-            isSingleLine = true
-            setTextColor(Color.WHITE)
-            setHintTextColor(Color.GRAY)
-        }
-        addView(input, LinearLayout.LayoutParams(MATCH, ViewGroup.LayoutParams.WRAP_CONTENT))
-        addView(Button(context).apply {
-            text = "risuai.xyz (원본 RisuAI) 바로 연결"
-            isAllCaps = false
-            setOnClickListener {
-                AppSettings.prefs(context).edit().putString(AppSettings.KEY_SERVER, "https://risuai.xyz").apply()
-                showPage()
-            }
-        }, LinearLayout.LayoutParams(MATCH, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-            topMargin = pad / 2
-        })
-        addView(LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
-            setPadding(0, pad / 2, 0, 0)
-            addView(Button(context).apply {
-                text = "연결"
-                setOnClickListener {
-                    val raw = input.text.toString().trim()
+    private fun setupView() = ComposeView(this).apply {
+        setContent {
+            RisuTheme {
+                ConnectScreen(null, ::openSettingsActivity) { address ->
+                    val raw = address.trim()
                     if (AppSettings.parseServer(raw) == null) {
                         Toast.makeText(context, "올바른 서버 주소를 입력해 주세요.", Toast.LENGTH_SHORT).show()
-                        return@setOnClickListener
+                    } else {
+                        AppSettings.prefs(context).edit().putString(AppSettings.KEY_SERVER, raw).apply()
+                        showPage()
                     }
-                    AppSettings.prefs(context).edit().putString(AppSettings.KEY_SERVER, raw).apply()
-                    showPage()
                 }
-            })
-            addView(Button(context).apply {
-                text = "설정"
-                setOnClickListener { openSettingsActivity() }
-            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                marginStart = pad / 2
-            })
-        })
+            }
+        }
     }
 }

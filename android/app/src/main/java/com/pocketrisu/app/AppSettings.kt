@@ -42,3 +42,24 @@ data class AppSettings(val serverUrl: Uri?, val strongKeepAlive: Boolean) {
         }
     }
 }
+
+/** Read at notification time so changing privacy doesn't reload a running chat. */
+data class NotificationOptions(val statusOnly: Boolean, val avatar: Boolean, val preview: Boolean) {
+    companion object {
+        const val STATUS = "status_only"
+        const val AVATAR = "show_avatar"
+        const val PREVIEW = "show_preview"
+        fun load(context: Context): NotificationOptions {
+            val p = AppSettings.prefs(context)
+            return NotificationOptions(
+                p.getBoolean(STATUS, false) || AppLock.shouldHideNotificationPreview(context),
+                p.getBoolean(AVATAR, true),
+                p.getBoolean(PREVIEW, true),
+            )
+        }
+    }
+
+    val allowAvatar get() = !statusOnly && avatar
+    val allowPreview get() = !statusOnly && preview
+    fun script() = "window.__risuAvatar=$allowAvatar;window.__risuPreview=$allowPreview;"
+}

@@ -7,6 +7,11 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.util.Base64
+import androidx.core.graphics.drawable.RoundedBitmapDrawableFactory
+import androidx.core.graphics.drawable.toBitmap
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -17,6 +22,7 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import org.json.JSONObject
 import java.util.Locale
+import kotlin.math.roundToInt
 
 /**
  * Turns the page's generation events into a live notification — a Live Update
@@ -55,6 +61,8 @@ object GenerationTracker {
         /** Wall clock, for the notification's chronometer. */
         val startedAt: Long,
     ) {
+        val startedElapsed = SystemClock.elapsedRealtime()
+        var avatar: Bitmap? = null
         var phase = Phase.WAITING
         var chars = 0
         var preview = ""
@@ -104,12 +112,45 @@ object GenerationTracker {
         app = context.applicationContext
     }
 
+    var onOptionsChanged: (() -> Unit)? = null
+
+    fun refreshOptions() {
+        val options = NotificationOptions.load(app)
+        if (!options.allowAvatar || !options.allowPreview) {
+            val nm = app.getSystemService(NotificationManager::class.java)
+            for (item in nm.activeNotifications) {
+                if (item.notification.channelId == PocketRisuApp.CHANNEL_DONE) nm.cancel(item.tag, item.id)
+            }
+        }
+        for (job in jobs.values) {
+            if (!options.allowAvatar) job.avatar = null
+            if (!options.allowPreview) job.preview = ""
+            post(job)
+        }
+        onOptionsChanged?.invoke()
+    }
+
+    private fun receiveAvatar(id: String, encoded: String) {
+        val job = jobs[id] ?: return
+        if (encoded.length !in 1..4096 || !NotificationOptions.load(app).allowAvatar) return
+        val bytes = try { Base64.decode(encoded, Base64.DEFAULT) } catch (_: IllegalArgumentException) { return }
+        val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+        if (opts.outWidth !in 1..96 || opts.outHeight !in 1..96 || opts.outMimeType != "image/jpeg") return
+        val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return
+        job.avatar = RoundedBitmapDrawableFactory.create(app.resources, bitmap).apply {
+            isCircular = true
+        }.toBitmap(bitmap.width, bitmap.height)
+        schedulePush(job)
+    }
+
     // ---- events from the page ----
 
     fun handle(msg: JSONObject) {
         val jobId = msg.optString("jobId")
         if (jobId.isEmpty()) return
         when (msg.optString("type")) {
+            "avatar" -> receiveAvatar(jobId, msg.optString("jpeg"))
             "start" -> start(jobId, msg.optString("title"), msg.optString("model"), msg.optInt("stage", 0))
             "progress" -> progress(
                 jobId,
@@ -236,7 +277,7 @@ object GenerationTracker {
         job.lastEvent = SystemClock.elapsedRealtime()
         if (chars > 0 && job.firstTextAt == 0L) job.firstTextAt = job.lastEvent
         job.chars = chars
-        job.preview = clip(preview)
+        job.preview = if (NotificationOptions.load(app).allowPreview) clip(preview) else ""
         val previousPhase = job.phase
         val phase = phaseFor(stage, chars, thinking, extras)
         job.phase = phase
@@ -263,7 +304,7 @@ object GenerationTracker {
         val job = jobs[jobId] ?: return
         job.phase = phase
         if (chars != null) job.chars = chars
-        if (preview != null) job.preview = clip(preview)
+        if (preview != null) job.preview = if (NotificationOptions.load(app).allowPreview) clip(preview) else ""
         end(jobId, notifyPhase = phase)
     }
 
@@ -341,8 +382,8 @@ object GenerationTracker {
     }
 
     private fun build(job: Job): Notification {
-        val hidePreview = AppLock.shouldHideNotificationPreview(app)
-        val preview = if (hidePreview) "" else flatten(job.preview)
+        val options = NotificationOptions.load(app)
+        val preview = if (options.allowPreview) flatten(job.preview) else ""
         val stageMessage = when (job.phase) {
             Phase.PREPARING -> "프롬프트와 로어북을 준비하는 중이에요…"
             Phase.MEMORY -> "메모리(기억)를 정리하는 중이에요…"
@@ -352,20 +393,22 @@ object GenerationTracker {
             Phase.RECONNECTING -> "페이지를 다시 불러오는 중이에요…"
             else -> "응답을 기다리는 중이에요…"
         }
-        val showPreview = !hidePreview && (job.phase == Phase.WRITING || (job.phase == Phase.EXTRAS && preview.isNotEmpty()))
+        val showPreview = options.allowPreview && (job.phase == Phase.WRITING || (job.phase == Phase.EXTRAS && preview.isNotEmpty()))
         val body = if (showPreview) preview.ifEmpty { stageMessage } else stageMessage
         val collapsedBody = if (body.length > 80) "…${body.takeLast(79)}" else body
-        val displayTitle = if (hidePreview) "" else job.title
+        val displayTitle = if (options.statusOnly) "" else job.title
         val title = if (displayTitle.isNotEmpty()) "$displayTitle · ${job.phase.title}" else job.phase.title
-        val sub = buildSubText(job)
+        val stage = when (job.phase) {
+            Phase.PREPARING -> 1
+            Phase.MEMORY -> 2
+            Phase.EXTRAS -> 4
+            Phase.RECONNECTING -> 0
+            else -> 3
+        }
 
         val b = NotificationCompat.Builder(app, PocketRisuApp.CHANNEL_LIVE)
             .setSmallIcon(job.phase.iconRes)
             .setContentTitle(title)
-            .setContentText(collapsedBody)
-            .setSubText(sub)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
-            .setProgress(0, 0, true)
             .setColor(job.phase.tint)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
@@ -374,13 +417,19 @@ object GenerationTracker {
             .setContentIntent(openApp(job.jobId, job.notificationId))
             .addAction(0, "중지", stopJobIntent(job))
             // Counts up on its own: it keeps moving even when the page sends nothing.
-            .setWhen(job.startedAt)
-            .setShowWhen(true)
-            .setUsesChronometer(true)
+            .setShowWhen(!options.statusOnly)
+            .setUsesChronometer(!options.statusOnly)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             // Live Update: Now Bar, lock screen and the status bar chip (Android 16+).
             .setRequestPromotedOngoing(true)
-        shortChip(job)?.let { b.setShortCriticalText(it) }
+        if (!options.statusOnly) {
+            b.setProgress(4, stage, stage == 0)
+                .setWhen(job.startedAt).setContentText(collapsedBody).setSubText(buildSubText(job))
+                .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            if (options.allowAvatar) job.avatar?.let { b.setLargeIcon(it) }
+        }
+        val chip = if (options.statusOnly && job.phase == Phase.WRITING) "생성 중" else shortChip(job)
+        chip?.let { b.setShortCriticalText(it) }
         return b.build()
     }
 
@@ -412,22 +461,25 @@ object GenerationTracker {
 
     private fun notifyFinished(job: Job, phase: Phase) {
         if (!canNotify()) return
-        val hidePreview = AppLock.shouldHideNotificationPreview(app)
-        val tail = if (hidePreview) "" else flatten(job.preview)
-        val body = if (tail.isEmpty()) "탭해서 확인하세요." else tail.takeLast(160)
-        val statusLabel = if (phase == Phase.DONE) "응답 완료" else "생성 실패"
-        val displayTitle = if (hidePreview) "" else job.title
-        val title = if (displayTitle.isNotEmpty()) "$displayTitle · $statusLabel" else statusLabel
-        val subParts = mutableListOf<String>()
-        if (job.model.isNotEmpty()) subParts.add(job.model)
-        if (job.chars > 0) subParts.add(formatChars(job.chars))
+        val options = NotificationOptions.load(app)
+        val tail = if (options.allowPreview) flatten(job.preview).takeLast(160) else ""
+        val title = if (options.statusOnly || job.title.isEmpty()) phase.title else "${job.title} · ${phase.title}"
+        val seconds = ((SystemClock.elapsedRealtime() - job.startedElapsed) / 1000.0).coerceAtLeast(1.0)
+        val duration = String.format(Locale.ROOT, "%d:%02d", seconds.toInt() / 60, seconds.toInt() % 60)
+        val summary = "$duration · ${formatChars(job.chars)} · 평균 ${(job.chars / seconds).roundToInt()}자/초"
         val doneId = nextNotificationId++
         val n = NotificationCompat.Builder(app, PocketRisuApp.CHANNEL_DONE)
             .setSmallIcon(R.drawable.ic_stat_cube)
             .setContentTitle(title)
-            .setSubText(subParts.joinToString(" · "))
-            .setContentText(body)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setShowWhen(!options.statusOnly)
+            .apply {
+                if (!options.statusOnly) {
+                    setSubText(job.model)
+                    setContentText(summary)
+                    setStyle(NotificationCompat.BigTextStyle().bigText(listOf(summary, tail).filter { it.isNotEmpty() }.joinToString("\n")))
+                    if (options.allowAvatar) job.avatar?.let { setLargeIcon(it) }
+                }
+            }
             .setColor(phase.tint)
             .setAutoCancel(true)
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)

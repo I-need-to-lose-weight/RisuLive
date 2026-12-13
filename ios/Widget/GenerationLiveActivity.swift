@@ -2,6 +2,7 @@ import ActivityKit
 import AppIntents
 import SwiftUI
 import WidgetKit
+import UIKit
 
 @main
 struct PocketRisuWidgetBundle: WidgetBundle {
@@ -14,74 +15,40 @@ struct GenerationLiveActivity: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: GenerationAttributes.self) { context in
             LockScreenView(context: context)
-                .activityBackgroundTint(Color.black.opacity(0.84))
+                .activityBackgroundTint(Color.black.opacity(0.88))
                 .activitySystemActionForegroundColor(.white)
                 .widgetURL(context.attributes.deepLinkURL)
         } dynamicIsland: { context in
             DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
-                    if context.state.phase.isTerminal {
-                        PhaseIcon(phase: context.state.phase)
-                            .font(.title3)
-                            .padding(.leading, 4)
-                    } else {
-                        ProgressView()
-                            .progressViewStyle(.circular)
-                            .tint(context.state.phase.tint)
-                            .id(context.state.phase)
-                            .controlSize(.small)
-                            .padding(.leading, 6)
-                    }
+                    Portrait(state: context.state, size: 32)
                 }
                 DynamicIslandExpandedRegion(.trailing) {
-                    VStack(alignment: .trailing, spacing: 1) {
-                        ElapsedText(context: context)
-                            .font(.subheadline.weight(.semibold).monospacedDigit())
-                        if context.state.chars > 0 {
-                            Text("\(context.state.chars.formatted())자")
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                    .padding(.trailing, 4)
+                    if !context.state.isFinished { StopButton(id: context.attributes.jobId) }
                 }
                 DynamicIslandExpandedRegion(.center) {
-                    VStack(spacing: 1) {
-                        Text(context.attributes.primaryHeading)
-                            .font(.subheadline.weight(.semibold))
-                            .lineLimit(1)
-                        Text(context.state.phase.title + (context.attributes.model.isEmpty ? "" : " · \(context.attributes.model)"))
-                            .font(.caption2)
-                            .foregroundStyle(context.state.phase.tint)
-                            .lineLimit(1)
+                    VStack(spacing: 2) {
+                        Text(context.state.heading).lineLimit(1).font(.subheadline.bold())
+                        if !context.state.hidden {
+                            HStack(spacing: 5) {
+                                Text(context.state.phase.title)
+                                if !context.state.isFinished { ElapsedText(context: context) }
+                            }.font(.caption2.monospacedDigit()).foregroundStyle(context.state.phase.tint)
+                        }
                     }
                 }
                 DynamicIslandExpandedRegion(.bottom) {
-                    HStack(alignment: .bottom, spacing: 8) {
-                        PreviewText(state: context.state, lines: 3)
-                        if !context.state.isFinished {
-                            Button(intent: StopGenerationIntent(jobId: context.attributes.jobId)) {
-                                Image(systemName: "stop.fill")
-                                    .font(.caption.weight(.semibold))
-                                    .padding(8)
-                                    .background(Color.white.opacity(0.16), in: Circle())
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                    .padding(.horizontal, 4)
+                    if !context.state.hidden { Details(context: context, lines: 2) }
                 }
             } compactLeading: {
-                PhaseIcon(phase: context.state.phase)
+                Portrait(state: context.state, size: 19)
             } compactTrailing: {
-                if context.state.isFinished {
+                if context.state.isFinished || context.state.hidden {
                     Text(context.state.phase.short)
                         .font(.caption2.weight(.semibold))
                         .foregroundStyle(context.state.phase.tint)
                 } else {
-                    ElapsedText(context: context)
-                        .font(.caption2.monospacedDigit())
-                        .frame(maxWidth: 44)
+                    ElapsedText(context: context).font(.caption2.monospacedDigit()).frame(maxWidth: 44)
                 }
             } minimal: {
                 PhaseIcon(phase: context.state.phase)
@@ -92,67 +59,96 @@ struct GenerationLiveActivity: Widget {
     }
 }
 
-// MARK: - Views
+private extension GenerationAttributes.ContentState {
+    var hidden: Bool { statusOnly == true }
+    var heading: String {
+        if hidden { return phase.title }
+        if let title, !title.isEmpty { return title }
+        if let model, !model.isEmpty { return model }
+        return "RisuLive"
+    }
+}
+
+private struct Portrait: View {
+    let state: GenerationAttributes.ContentState
+    let size: CGFloat
+    var body: some View {
+        if !state.hidden, let data = state.avatar, let image = UIImage(data: data) {
+            Image(uiImage: image).resizable().scaledToFill()
+                .frame(width: size, height: size).clipShape(Circle())
+                .overlay(Circle().stroke(state.phase.tint, lineWidth: 1))
+        } else {
+            PhaseIcon(phase: state.phase)
+        }
+    }
+}
+
+private struct StopButton: View {
+    let id: String
+    var body: some View {
+        Button(intent: StopGenerationIntent(jobId: id)) {
+            Image(systemName: "stop.fill").font(.caption.bold()).padding(9)
+                .background(.white.opacity(0.16), in: Circle())
+        }.buttonStyle(.plain).accessibilityLabel("생성 중지")
+    }
+}
 
 private struct LockScreenView: View {
     let context: ActivityViewContext<GenerationAttributes>
-
     var body: some View {
-        ZStack(alignment: .top) {
-            LinearGradient(
-                colors: [context.state.phase.tint.opacity(0.22), Color.clear],
-                startPoint: .top,
-                endPoint: .center
-            )
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(alignment: .center, spacing: 8) {
-                    StageBadge(phase: context.state.phase)
-                    Spacer(minLength: 8)
-                    ElapsedText(context: context)
-                        .font(.subheadline.weight(.semibold).monospacedDigit())
-                        .foregroundStyle(.white.opacity(0.9))
-                    if !context.state.isFinished {
-                        Button(intent: StopGenerationIntent(jobId: context.attributes.jobId)) {
-                            Image(systemName: "stop.fill")
-                                .font(.caption2.weight(.bold))
-                                .foregroundStyle(.white)
-                                .padding(7)
-                                .background(Color.white.opacity(0.16), in: Circle())
-                        }
-                        .buttonStyle(.plain)
+        let state = context.state
+        VStack(alignment: .leading, spacing: 9) {
+            HStack(spacing: 10) {
+                if !state.hidden {
+                    Portrait(state: state, size: 38)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(state.heading).font(.headline).lineLimit(1)
+                        HStack(spacing: 4) {
+                            Text(state.phase.title).foregroundStyle(state.phase.tint)
+                            if let model = state.model, !model.isEmpty, model != state.heading {
+                                Text("· \(model)").lineLimit(1).foregroundStyle(.white.opacity(0.7))
+                            }
+                        }.font(.caption)
                     }
+                } else {
+                    StageBadge(phase: state.phase)
                 }
-
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text(context.attributes.primaryHeading)
-                        .font(.headline)
-                        .foregroundStyle(.white)
-                        .lineLimit(1)
-                    if !context.attributes.model.isEmpty && !context.attributes.title.isEmpty {
-                        Text("· \(context.attributes.model)")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
-                    Spacer(minLength: 4)
-                }
-
-                PreviewText(state: context.state, lines: 3)
-
-                if context.state.chars > 0 {
-                    HStack {
-                        Spacer()
-                        let speed = (context.state.phase == .writing ? context.state.charsPerSec : nil)
-                            .flatMap { $0 > 0 ? " · \($0)자/초" : nil } ?? ""
-                        Text("\(context.state.chars.formatted())자\(speed)")
-                            .font(.caption2.monospacedDigit())
-                            .foregroundStyle(.secondary)
-                    }
+                Spacer(minLength: 4)
+                if !state.isFinished {
+                    if !state.hidden { ElapsedText(context: context).font(.subheadline.monospacedDigit()) }
+                    StopButton(id: context.attributes.jobId)
                 }
             }
-            .foregroundStyle(.white)
-            .padding(16)
+            if !state.hidden { Details(context: context, lines: 2) }
         }
+        .foregroundStyle(.white)
+        .padding(16)
+        .background(LinearGradient(colors: [state.phase.tint.opacity(0.17), .clear], startPoint: .topLeading, endPoint: .bottomTrailing))
+    }
+}
+
+private struct Details: View {
+    let context: ActivityViewContext<GenerationAttributes>
+    let lines: Int
+    var body: some View {
+        let state = context.state
+        VStack(alignment: .leading, spacing: 6) {
+            if !state.isFinished && state.phase != .reconnecting {
+                HStack(spacing: 4) {
+                    ForEach(1...4, id: \.self) { index in
+                        Capsule().fill(index <= state.phase.stage ? state.phase.tint : Color.white.opacity(0.2))
+                            .frame(height: 4)
+                    }
+                }.accessibilityLabel("4단계 중 \(state.phase.stage)단계")
+            }
+            if !state.preview.isEmpty { PreviewText(state: state, lines: lines) }
+            if state.isFinished {
+                Text(state.summary(since: context.attributes.startedAt)).font(.caption.monospacedDigit())
+            } else if state.chars > 0 {
+                let speed = state.charsPerSec.map { " · \($0)자/초" } ?? ""
+                Text("\(state.chars.formatted())자\(speed)").font(.caption.monospacedDigit())
+            }
+        }.frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -258,12 +254,6 @@ private extension Color {
 }
 
 private extension GenerationAttributes {
-    var primaryHeading: String {
-        if !title.isEmpty { return title }
-        if !model.isEmpty { return model }
-        return "RisuLive"
-    }
-
     var deepLinkURL: URL? {
         var comps = URLComponents()
         comps.scheme = "pocketrisu"
@@ -302,12 +292,27 @@ private extension GenerationAttributes.ContentState.Phase {
         }
     }
 
+    var stage: Int {
+        switch self {
+        case .preparing: 1
+        case .memory: 2
+        case .extras: 4
+        default: 3
+        }
+    }
+
     var short: String {
         switch self {
         case .done: "완료"
         case .failed: "실패"
         case .stopped: "중지"
-        default: ""
+        case .writing: "생성"
+        case .waiting: "대기"
+        case .thinking: "생각"
+        case .memory: "메모리"
+        case .extras: "후처리"
+        case .preparing: "준비"
+        case .reconnecting: "재연결"
         }
     }
 

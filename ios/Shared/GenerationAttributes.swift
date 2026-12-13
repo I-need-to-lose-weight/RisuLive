@@ -62,6 +62,16 @@ struct GenerationAttributes: ActivityAttributes {
         /// Tail of the answer text (kept short: the whole payload must stay under 4 KB).
         var preview: String
         var endedAt: Date?
+        var title: String?
+        var model: String?
+        var avatar: Data?
+        var statusOnly: Bool?
+
+        func summary(since start: Date) -> String {
+            let seconds = max(1, (endedAt ?? Date()).timeIntervalSince(start))
+            let duration = Duration.seconds(seconds.rounded(.down)).formatted(.time(pattern: .minuteSecond))
+            return "\(duration) · \(chars.formatted())자 · 평균 \(Int((Double(chars) / seconds).rounded()))자/초"
+        }
 
         var isFinished: Bool {
             phase == .done || phase == .failed || phase == .stopped
@@ -70,9 +80,5 @@ struct GenerationAttributes: ActivityAttributes {
 
     /// Job identifier (`chat:<chatKey>` or legacy server job id) for deep-link & stop.
     var jobId: String
-    /// Character the answer is for (empty when unknown).
-    var title: String
-    /// Model / preset label the generation runs on.
-    var model: String
     var startedAt: Date
 }
