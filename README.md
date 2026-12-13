@@ -61,6 +61,7 @@
 1. [Sideloadly](https://sideloadly.io/), AltStore, SideStore 등으로 `RisuLive-iOS.ipa`에 본인 Apple ID로 서명해 설치합니다.
 2. 앱 실행 후 본인 PocketRisu 서버 주소를 입력합니다.
 3. 이후 설정을 바꾸고 싶을 때는 **홈 화면 앱 아이콘 길게 누르기 › 설정**, 외장 키보드 **`Cmd+,`**, 또는 iOS **설정 앱 › RisuLive**를 사용하면 됩니다. **`Cmd+R`** 로 새로고침할 수 있습니다.
+4. 앱 잠금은 iOS 기본 기능을 사용하세요: 홈 화면 앱 아이콘 길게 누르기 › **Face ID 필요** (iOS 18 이상)
 
 ---
 
