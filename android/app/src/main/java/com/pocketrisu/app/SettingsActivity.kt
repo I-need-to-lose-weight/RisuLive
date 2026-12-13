@@ -32,7 +32,7 @@ import androidx.core.view.WindowInsetsCompat
 /** 설정: server address, strong keep-alive, app lock, notifications, battery, and updates. */
 class SettingsActivity : ComponentActivity() {
     companion object {
-        const val EXTRA_ALREADY_UNLOCKED = "already_unlocked"
+        private const val STATE_UNLOCKED = "settings_unlocked"
     }
 
     private lateinit var rootFrame: FrameLayout
@@ -230,7 +230,12 @@ class SettingsActivity : ComponentActivity() {
             }
         })
 
-        settingsUnlocked = !AppLock.isEnabled(this) || intent.getBooleanExtra(EXTRA_ALREADY_UNLOCKED, false)
+        // Consume the pass even when the lock is off, so it can't linger for a later launch.
+        // savedInstanceState comes from the system, not from the launching app, so it is
+        // safe to trust: it keeps the screen unlocked across rotation and theme changes.
+        val passed = AppLock.consumeInternalPass()
+        settingsUnlocked = !AppLock.isEnabled(this) || passed ||
+            savedInstanceState?.getBoolean(STATE_UNLOCKED, false) == true
         if (!settingsUnlocked) {
             showSettingsEntryLock()
         }
@@ -259,6 +264,11 @@ class SettingsActivity : ComponentActivity() {
 
         val pm = getSystemService(PowerManager::class.java)
         batteryStatus.text = if (pm.isIgnoringBatteryOptimizations(packageName)) "배터리 최적화: 제외됨" else "배터리 최적화: 적용 중"
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean(STATE_UNLOCKED, settingsUnlocked)
     }
 
     override fun onStop() {
@@ -417,10 +427,11 @@ class SettingsActivity : ComponentActivity() {
             .putBoolean(AppSettings.KEY_STRONG, strong.isChecked)
             .apply()
         Toast.makeText(this, "저장했어요.", Toast.LENGTH_SHORT).show()
+        // Only reachable after the settings PIN check (or with the lock off).
+        AppLock.grantInternalPass()
         startActivity(
             Intent(this, MainActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                .putExtra(MainActivity.EXTRA_SKIP_LOCK_ONCE, true)
         )
         finish()
     }

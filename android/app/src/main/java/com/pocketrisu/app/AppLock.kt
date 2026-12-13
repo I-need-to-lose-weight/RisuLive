@@ -6,6 +6,7 @@ import android.hardware.biometrics.BiometricManager
 import android.hardware.biometrics.BiometricPrompt
 import android.os.Build
 import android.os.CancellationSignal
+import android.os.SystemClock
 import android.util.Base64
 import android.view.WindowManager
 import androidx.core.content.ContextCompat
@@ -31,6 +32,26 @@ object AppLock {
     private const val PBKDF2_KEY_BITS = 256
     private const val MAX_ATTEMPTS_BEFORE_COOLDOWN = 5
     private const val COOLDOWN_MS = 30_000L
+
+    private const val INTERNAL_PASS_TTL_MS = 10_000L
+
+    // One-shot pass for moving between MainActivity and SettingsActivity while already
+    // unlocked. Kept in memory, never in an intent extra: both activities are exported,
+    // so any other app could forge an extra and skip the lock.
+    @Volatile
+    private var internalPassExpiresAt = 0L
+
+    /** Call right before starting the other activity from an unlocked screen. */
+    fun grantInternalPass() {
+        internalPassExpiresAt = SystemClock.elapsedRealtime() + INTERNAL_PASS_TTL_MS
+    }
+
+    /** True once if [grantInternalPass] was called in this process within the last few seconds. */
+    fun consumeInternalPass(): Boolean {
+        val valid = SystemClock.elapsedRealtime() < internalPassExpiresAt
+        internalPassExpiresAt = 0L
+        return valid
+    }
 
     fun isEnabled(context: Context): Boolean {
         val prefs = AppSettings.prefs(context)

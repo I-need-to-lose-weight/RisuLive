@@ -53,7 +53,6 @@ import org.json.JSONObject
 
 class MainActivity : ComponentActivity() {
     companion object {
-        const val EXTRA_SKIP_LOCK_ONCE = "skip_lock_once"
         private const val TAG = "PocketRisu"
         private const val MATCH = ViewGroup.LayoutParams.MATCH_PARENT
         private const val BACK_PRESS_WINDOW_MS = 2000L
@@ -167,7 +166,8 @@ class MainActivity : ComponentActivity() {
         }
 
         showPage()
-        if (AppLock.isEnabled(this) && !intent.getBooleanExtra(EXTRA_SKIP_LOCK_ONCE, false)) {
+        val passed = AppLock.consumeInternalPass()
+        if (AppLock.isEnabled(this) && !passed) {
             showLockOverlay(promptBiometric = true)
         }
         UpdateChecker.cleanupOldApks(this)
@@ -215,7 +215,7 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        if (intent.getBooleanExtra(EXTRA_SKIP_LOCK_ONCE, false)) {
+        if (AppLock.consumeInternalPass()) {
             skipNextLock = true
             needsLockOnResume = false
         }
@@ -274,10 +274,8 @@ class MainActivity : ComponentActivity() {
 
     private fun openSettingsActivity() {
         skipNextLock = true
-        startActivity(
-            Intent(this, SettingsActivity::class.java)
-                .putExtra(SettingsActivity.EXTRA_ALREADY_UNLOCKED, lockOverlay == null)
-        )
+        if (lockOverlay == null) AppLock.grantInternalPass()
+        startActivity(Intent(this, SettingsActivity::class.java))
     }
 
     // ---- page ----
