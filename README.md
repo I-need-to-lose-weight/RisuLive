@@ -78,3 +78,9 @@ cd android
 ### iOS / iPadOS
 Xcode에서 `ios/PocketRisuApp.xcodeproj`를 열고 `PocketRisu`, `PocketRisuWidget` 타깃의 Signing Team을 본인 Apple ID로 선택한 뒤 실행합니다.
 `ios/project.yml` 수정 시 `xcodegen generate`로 프로젝트를 재생성할 수 있습니다.
+
+---
+
+## 라이선스
+
+[GNU General Public License v3.0](LICENSE)으로 배포됩니다. 원본 [RisuAI](https://github.com/kwaroran/RisuAI)와 PocketRisu도 GPL-3.0입니다.
