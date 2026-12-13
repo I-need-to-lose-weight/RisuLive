@@ -4,10 +4,23 @@ plugins {
     id("com.android.application")
 }
 
-// Optional release signing: keystore.properties (not in git) with
+// Release signing: keystore.properties (not in git) with
 // storeFile, storePassword, keyAlias, keyPassword.
+// Debug builds work without it; release builds fail if it is missing or invalid,
+// so a debug-signed APK is never shipped as a release (it couldn't update existing installs).
 val keystoreProps = rootProject.file("keystore.properties").takeIf { it.exists() }?.let { f ->
     Properties().apply { f.inputStream().use { load(it) } }
+}
+val signingKeys = listOf("storeFile", "storePassword", "keyAlias", "keyPassword")
+val releaseSigningError: String? = when {
+    keystoreProps == null ->
+        "android/keystore.properties not found."
+    signingKeys.any { keystoreProps.getProperty(it).isNullOrBlank() } ->
+        "android/keystore.properties is missing: " +
+            signingKeys.filter { keystoreProps.getProperty(it).isNullOrBlank() }.joinToString()
+    !rootProject.file(keystoreProps.getProperty("storeFile")).isFile ->
+        "Release keystore not found: ${rootProject.file(keystoreProps.getProperty("storeFile"))}"
+    else -> null
 }
 
 android {
@@ -27,7 +40,7 @@ android {
     }
 
     signingConfigs {
-        if (keystoreProps != null) {
+        if (keystoreProps != null && releaseSigningError == null) {
             create("release") {
                 storeFile = rootProject.file(keystoreProps.getProperty("storeFile"))
                 storePassword = keystoreProps.getProperty("storePassword")
@@ -40,13 +53,24 @@ android {
     buildTypes {
         release {
             isMinifyEnabled = false
-            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.findByName("release")
         }
     }
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
+    }
+}
+
+// Fail any release build (assembleRelease, bundleRelease, ...) when the signing key is unavailable.
+releaseSigningError?.let { error ->
+    val message = "Release signing is not configured: $error\n" +
+        "Create android/keystore.properties with storeFile, storePassword, keyAlias, keyPassword."
+    tasks.configureEach {
+        if (name == "preReleaseBuild") {
+            doFirst { throw GradleException(message) }
+        }
     }
 }
 
