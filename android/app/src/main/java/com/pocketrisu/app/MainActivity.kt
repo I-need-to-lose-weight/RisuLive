@@ -317,6 +317,9 @@ class MainActivity : ComponentActivity() {
             allowContentAccess = true
             setSupportMultipleWindows(true) // handled in onCreateWindow so external popups never hijack the chat
             javaScriptCanOpenWindowsAutomatically = true
+            // Pinch-to-zoom like the browser, without the on-screen +/- buttons.
+            builtInZoomControls = true
+            displayZoomControls = false
         }
         ChromeIdentity.apply(wv.settings)
         CookieManager.getInstance().apply {
